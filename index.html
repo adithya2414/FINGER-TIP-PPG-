@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Real-Time PPG Extraction</title>
+  <script src="https://cdn.plot.ly/plotly-latest.min.js"></script>
+  <style>
+    body {
+      margin: 0;
+      padding: 0;
+      font-family: Arial, sans-serif;
+      background-color: #f8f9fa;
+    }
+
+    header {
+      background-color: #007bff;
+      color: white;
+      padding: 15px;
+      text-align: center;
+    }
+
+    .main-container {
+      display: flex;
+      flex-direction: row;
+      flex-wrap: wrap;
+      justify-content: space-around;
+      padding: 10px;
+    }
+
+    .video-container, .plots-container {
+      flex: 1 1 45%;
+      padding: 10px;
+    }
+
+    video {
+      width: 100%;
+      border: 2px solid #ccc;
+      border-radius: 10px;
+    }
+
+    canvas {
+      display: none;
+    }
+
+    .plot {
+      width: 100%;
+      height: 300px;
+      margin-top: 10px;
+    }
+
+    .controls {
+      text-align: center;
+      margin-top: 10px;
+    }
+
+    button {
+      margin: 5px;
+      padding: 10px 20px;
+      background-color: #007bff;
+      color: white;
+      border: none;
+      border-radius: 5px;
+      cursor: pointer;
+      transition: background-color 0.3s, transform 0.2s;
+    }
+
+    button:hover {
+      background-color: #0056b3;
+      transform: scale(1.05);
+    }
+
+    button:active {
+      transform: scale(0.95);
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>PPG Signal Extraction</h1>
+  </header>
+
+  <div class="main-container">
+    <div class="video-container">
+      <video id="video" autoplay playsinline></video>
+      <canvas id="canvas"></canvas>
+      <div class="controls">
+        <button id="startStop">Start</button>
+        <button id="flashToggle">Flash ON</button>
+        <button id="saveBtn">Save</button>
+        <button id="reRecordBtn">Re-record</button>
+      </div>
+    </div>
+
+    <div class="plots-container">
+      <h3>RGB Channels (Inverted)</h3>
+      <div id="plotRed" class="plot"></div>
+      <div id="plotGreen" class="plot"></div>
+      <div id="plotBlue" class="plot"></div>
+    </div>
+  </div>
+
+  <script>
+    let video = document.getElementById('video');
+    let canvas = document.getElementById('canvas');
+    let ctx = canvas.getContext('2d');
+    let running = false;
+    let redData = [], greenData = [], blueData = [], timestamps = [];
+    let mediaStream = null, imageCapture = null, flashOn = false;
+    let intervalID = null;
+
+    async function startCamera() {
+      try {
+        mediaStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'environment', width: 1920, height: 1080, frameRate: 30 }
+        });
+        video.srcObject = mediaStream;
+        let track = mediaStream.getVideoTracks()[0];
+        imageCapture = new ImageCapture(track);
+      } catch (error) {
+        alert("Error: Unable to access the camera. Please allow permissions.");
+        console.error(error);
+      }
+    }
+
+    document.getElementById('startStop').addEventListener('click', () => {
+      running = !running;
+      document.getElementById('startStop').textContent = running ? "Stop" : "Start";
+      if (running) {
+        intervalID = setInterval(extractRGBChannels, 33);
+      } else {
+        clearInterval(intervalID);
+      }
+    });
+
+    document.getElementById('flashToggle').addEventListener('click', () => {
+      if (imageCapture) {
+        let track = mediaStream.getVideoTracks()[0];
+        track.applyConstraints({ advanced: [{ torch: !flashOn }] })
+          .then(() => {
+            flashOn = !flashOn;
+            document.getElementById('flashToggle').textContent = flashOn ? "Flash OFF" : "Flash ON";
+          })
+          .catch(err => alert("Flash not supported on this device."));
+      }
+    });
+
+    document.getElementById('saveBtn').addEventListener('click', () => {
+      console.log("Red:", redData);
+      console.log("Green:", greenData);
+      console.log("Blue:", blueData);
+      alert("RGB data saved (see console).");
+    });
+
+    document.getElementById('reRecordBtn').addEventListener('click', () => {
+      redData = [];
+      greenData = [];
+      blueData = [];
+      timestamps = [];
+      plotSignals();
+    });
+
+    function extractRGBChannels() {
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      let frame = ctx.getImageData(0, 0, canvas.width, canvas.height);
+
+      let rSum = 0, gSum = 0, bSum = 0;
+      for (let i = 0; i < frame.data.length; i += 4) {
+        rSum += frame.data[i];
+        gSum += frame.data[i + 1];
+        bSum += frame.data[i + 2];
+      }
+
+      let totalPixels = frame.data.length / 4;
+      redData.push(255 - rSum / totalPixels);
+      greenData.push(255 - gSum / totalPixels);
+      blueData.push(255 - bSum / totalPixels);
+      timestamps.push(performance.now() / 1000);
+
+      if (redData.length > 300) {
+        redData.shift(); greenData.shift(); blueData.shift(); timestamps.shift();
+      }
+
+      plotSignals();
+    }
+
+    function plotSignals() {
+      Plotly.newPlot('plotRed', [{
+        y: redData, type: 'line', line: { color: 'red' }
+      }], { title: 'Red Channel (Inverted)', margin: { t: 30 } });
+
+      Plotly.newPlot('plotGreen', [{
+        y: greenData, type: 'line', line: { color: 'green' }
+      }], { title: 'Green Channel (Inverted)', margin: { t: 30 } });
+
+      Plotly.newPlot('plotBlue', [{
+        y: blueData, type: 'line', line: { color: 'blue' }
+      }], { title: 'Blue Channel (Inverted)', margin: { t: 30 } });
+    }
+
+    startCamera();
+  </script>
+</body>
+</html>
+
